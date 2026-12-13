@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>粒子合成實驗室 Granular Synth｜音粒雲</title>
+<meta name="description" content="WebAudio 粒子合成：把內建音訊緩衝切成毫秒級音粒（grains），以位置、大小、音高、密度控制音粒雲，並即時視覺化。">
+<style>
+:root{--bg:#0d1a16;--card:#16281f;--ink:#ecfff4;--muted:#a9cbb8;--line:#2c4a3a;--accent:#ffd166;--accent2:#5eead4;--bad:#ff8a8a;--radius:16px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:linear-gradient(160deg,#08120e,var(--bg) 50%,#12291d);color:var(--ink);line-height:1.55}
+header{max-width:1100px;margin:0 auto;padding:28px 16px 8px}
+h1{margin:0 0 6px;font-size:clamp(1.6rem,5vw,2.5rem)}
+h1 .en{color:var(--accent2);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--muted);max-width:780px;margin:0}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+h2{margin:0 0 4px;font-size:1.2rem}h3{margin:14px 0 6px;font-size:1rem}
+.hint{color:var(--muted);font-size:.9rem;margin:4px 0 12px}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:760px){.grid{grid-template-columns:1fr 1fr}}
+label{display:block;font-weight:600;font-size:.92rem;margin:10px 0 4px}
+label .val{color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent2);min-height:32px}
+select,input[type=file]{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:#0f2018;color:var(--ink);font:inherit;min-height:44px}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+canvas{width:100%;height:300px;display:block;background:#0a1712;border:1px solid var(--line);border-radius:12px}
+button{background:var(--accent2);color:#04302a;border:0;border-radius:10px;padding:11px 18px;font:inherit;font-weight:700;cursor:pointer;min-height:44px}
+button.secondary{background:#244636;color:var(--ink)}
+button[aria-pressed="true"]{background:var(--accent);color:#332200}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.privacy{border-left:5px solid var(--accent2);background:#0e2a24;padding:10px 14px;border-radius:0 10px 10px 0}
+.readouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:14px}
+.stat{background:#0f2018;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.stat .num{font-size:1.35rem;font-weight:800;font-variant-numeric:tabular-nums}
+.stat .lab{font-size:.8rem;color:var(--muted)}
+.presets{display:flex;gap:8px;flex-wrap:wrap}
+.presets button{flex:1 1 120px}
+footer{max-width:1100px;margin:0 auto;padding:8px 16px 36px;color:var(--muted);font-size:.86rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--accent2)}
+</style>
+</head>
+<body>
+<header>
+<h1><span class="en">Granular Synth</span>粒子合成實驗室</h1>
+<p class="sub">粒子合成（granular synthesis）把聲音切成 10–500 毫秒的微小<strong>音粒</strong>（grains），再以每秒數十到數百顆的密度重新噴灑成「音粒雲」。凍結一個瞬間、把時間拉成霧、或讓音高與時間脫鉤——這是環境音樂與電影音效的經典手法。</p>
+</header>
+<main>
+<section class="card">
+<h2>▶ 音粒雲</h2>
+<canvas id="cloudCanvas" width="960" height="600" aria-label="音訊波形與音粒雲視覺化"></canvas>
+<p class="hint">上半：來源緩衝波形與目前噴灑位置（黃線）；下半：每一顆音粒是一個圓點——橫軸＝在緩衝中的位置，縱軸＝音高偏移，大小＝音粒長度。</p>
+<div class="btnrow">
+<button id="playBtn" type="button" aria-pressed="false">▶ 開始噴灑音粒</button>
+<button id="stopBtn" type="button" class="secondary">■ 停止</button>
+</div>
+<p class="hint" id="status" role="status">尚未啟動音訊（瀏覽器要求使用者手勢）。內建緩衝不需任何檔案即可運作。</p>
+<label for="source">內建來源緩衝（程式即時合成，非錄音檔）</label>
+<select id="source">
+<option value="pad" selected>和弦墊 Pad：C 大調和弦緩慢起伏（6 秒）</option>
+<option value="arp">撥弦琶音 Arpeggio：五聲音階撥弦（6 秒）</option>
+<option value="bell">鐘聲 Bell：非諧波泛音衰減（6 秒）</option>
+<option value="noise">噪聲掃頻 Noise Sweep：濾波噪聲上下掃（6 秒）</option>
+</select>
+<h3>預設音景</h3>
+<div class="presets" id="presets">
+<button type="button" class="secondary" data-preset="freeze">🧊 時間凍結</button>
+<button type="button" class="secondary" data-preset="rain">🌧 音粒雨</button>
+<button type="button" class="secondary" data-preset="swarm">🐝 蜂群</button>
+<button type="button" class="secondary" data-preset="shimmer">✨ 高八度微光</button>
+</div>
+</section>
+
+<section class="card">
+<h2>🎚 音粒參數</h2>
+<div class="grid">
+<div>
+<label for="position">位置 Position（緩衝中的噴灑點）<span class="val" id="positionVal"></span></label>
+<input type="range" id="position" min="0" max="100" step="0.1" value="30">
+<label for="spread">位置散布 Spread（隨機範圍）<span class="val" id="spreadVal"></span></label>
+<input type="range" id="spread" min="0" max="50" step="0.5" value="8">
+<label for="scan">位置掃描速度 Scan（%/秒，0＝凍結）<span class="val" id="scanVal"></span></label>
+<input type="range" id="scan" min="-20" max="20" step="0.5" value="2">
+<label for="size">音粒大小 Grain Size<span class="val" id="sizeVal"></span></label>
+<input type="range" id="size" min="10" max="500" step="5" value="120">
+</div>
+<div>
+<label for="density">密度 Density（顆/秒）<span class="val" id="densityVal"></span></label>
+<input type="range" id="density" min="1" max="200" step="1" value="40">
+<label for="pitch">音高偏移 Pitch（半音）<span class="val" id="pitchVal"></span></label>
+<input type="range" id="pitch" min="-24" max="24" step="1" value="0">
+<label for="pitchSpread">音高散布 Pitch Spread（±半音）<span class="val" id="pitchSpreadVal"></span></label>
+<input type="range" id="pitchSpread" min="0" max="12" step="0.5" value="0">
+<label for="windowType">音粒窗函數 Window</label>
+<select id="windowType">
+<option value="hann" selected>Hann（平滑，預設）</option>
+<option value="gaussian">Gaussian（更集中）</option>
+<option value="tukey">Tukey（平頂，較響亮）</option>
+<option value="triangle">Triangle（線性）</option>
+</select>
+<label for="master">主音量 <span class="val" id="masterVal"></span></label>
+<input type="range" id="master" min="0" max="100" step="1" value="70">
+</div>
+</div>
+<div class="readouts">
+<div class="stat"><div class="num" id="statOverlap">—</div><div class="lab">平均重疊音粒數</div></div>
+<div class="stat"><div class="num" id="statSpawned">0</div><div class="lab">已噴灑音粒</div></div>
+<div class="stat"><div class="num" id="statBuffer">6.0 秒</div><div class="lab">緩衝長度</div></div>
+<div class="stat"><div class="num" id="statRate">1.00×</div><div class="lab">播放速率（音高）</div></div>
+</div>
+</section>
+
+<section class="card">
+<h2>📂 載入自己的音檔（選用）</h2>
+<div class="privacy"><strong>隱私說明：</strong>你選的音檔只在你的裝置上以 WebAudio 解碼並切成音粒，<strong>不會上傳</strong>到任何伺服器，也不會被儲存。重新整理頁面即消失。</div>
+<label for="fileInput">選擇音檔（mp3 / wav / ogg 等，瀏覽器支援的格式）</label>
+<input type="file" id="fileInput" accept="audio/*">
+<p class="hint" id="fileStatus" role="status">目前使用內建合成緩衝。</p>
+</section>
+
+<section class="card">
+<h2>🧠 原理與誠實標示的簡化</h2>
+<ul>
+<li><strong>真實實作：</strong>每一顆音粒都是一個獨立的 <code>AudioBufferSourceNode</code>，以 <code>playbackRate</code> 改變音高、窗函數曲線（<code>setValueCurveAtTime</code>）塑形振幅、等功率聲像（equal-power panning）隨機定位；排程器以 25 ms 間隔預排未來 120 ms 的音粒（lookahead scheduling）。</li>
+<li>音高改變是靠變速播放，所以音粒長度也會跟著縮放（高八度＝一半長），這是經典粒子合成的行為，不是保長度的音高位移。</li>
+<li>密度上限 200 顆/秒、同時發聲音粒有上限保護，避免行動裝置 CPU 過載；超高密度＋大音粒時會自動以 1/√重疊數 做增益補償防爆音。</li>
+<li>內建來源是程式合成的示範音色（和弦墊／撥弦／鐘聲／噪聲掃頻），不是錄音取樣；音質刻意簡單，重點在音粒雲行為。</li>
+<li>位置散布與音高散布為均勻隨機分布；沒有做同步粒子（synchronous granular）的相位鎖定。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為教育與娛樂用途的簡化 DSP 示範。請控制音量、避免長時間大音量聆聽以保護聽力；高密度音粒雲可能產生突然的大音量，建議先調低主音量再探索。你載入的音檔僅在本機處理，不蒐集、不上傳任何資料。請只載入你有權使用的音檔。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- pure DSP / logic ---------- */
+function clamp(x,lo,hi){return Math.min(hi,Math.max(lo,x));}
+function semitoneToRate(semi){return Math.pow(2,semi/12);}
+function rateToSemitone(rate){return 12*Math.log2(rate);}
+/* deterministic RNG (mulberry32) so scheduling is testable */
+function mulberry32(seed){
+  var a=seed>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    var t=a;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+/* grain window value at x in [0,1] */
+function grainWindow(type,x){
+  x=clamp(x,0,1);
+  if(type==="triangle")return 1-Math.abs(2*x-1);
+  if(type==="gaussian"){var d=(x-0.5)/0.18;return Math.exp(-0.5*d*d);}
+  if(type==="tukey"){
+    var a=0.6; /* taper fraction */
+    if(x<a/2)return 0.5*(1-Math.cos(2*Math.PI*x/a));
+    if(x>1-a/2)return 0.5*(1-Math.cos(2*Math.PI*(1-x)/a));
+    return 1;
+  }
+  return 0.5*(1-Math.cos(2*Math.PI*x)); /* hann */
+}
+function windowCurve(type,points){
+  points=points||64;var out=new Float32Array(points);
+  for(var i=0;i<points;i++)out[i]=grainWindow(type,points===1?0.5:i/(points-1));
+  return out;
+}
+/* average simultaneous grains = density * grain duration (at rate 1) */
+function overlapCount(densityPerSec,grainDurSec){return densityPerSec*grainDurSec;}
+/* gain compensation so dense clouds don't clip: 1/sqrt(overlap), capped */
+function gainCompensation(densityPerSec,grainDurSec){
+  var ov=overlapCount(densityPerSec,grainDurSec);
+  return ov<=1?1:1/Math.sqrt(ov);
+}
+/* equal-power pan law: L^2+R^2 = 1 */
+function panLaw(pan){
+  pan=clamp(pan,-1,1);
+  var ang=(pan+1)*Math.PI/4;
+  return {left:Math.cos(ang),right:Math.sin(ang)};
+}
+/* keep a grain fully inside the buffer; returns start offset seconds */
+function clampGrainOffset(position01,spread01,bufferDur,grainDur,rand){
+  var centre=clamp(position01,0,1)*bufferDur;
+  var jitter=(rand*2-1)*clamp(spread01,0,1)*bufferDur;
+  var maxStart=Math.max(0,bufferDur-grainDur);
+  return clamp(centre+jitter-grainDur/2,0,maxStart);
+}
+/* Plan grains for a time span. Pure & deterministic given seed.
+   params: density, position, spread, sizeMs, pitchSemi, pitchSpread, bufferDur, scanPerSec */
+function scheduleGrains(params,durationSec,seed){
+  var rng=mulberry32(seed==null?1:seed);
+  var count=Math.round(params.density*durationSec);
+  var grains=[];
+  for(var i=0;i<count;i++){
+    var t=(i+rng())/params.density; /* jittered within its slot */
+    if(t>durationSec)t=durationSec;
+    var pos=params.position+(params.scanPerSec||0)*t;
+    pos=((pos%1)+1)%1;
+    var grainDur=params.sizeMs/1000;
+    var semi=params.pitchSemi+(rng()*2-1)*(params.pitchSpread||0);
+    var rate=semitoneToRate(semi);
+    grains.push({
+      time:t,
+      offset:clampGrainOffset(pos,params.spread,params.bufferDur,grainDur,rng()),
+      duration:grainDur,
+      semitones:semi,
+      rate:rate,
+      pan:rng()*2-1,
+      gain:gainCompensation(params.density,grainDur)
+    });
+  }
+  grains.sort(function(a,b){return a.time-b.time;});
+  return grains;
+}
+function midiToFreq(m){return 440*Math.pow(2,(m-69)/12);}
+/* Built-in source buffers, synthesised as raw samples (pure). */
+function generateBufferData(kind,sampleRate,durSec){
+  durSec=durSec||6;
+  var n=Math.floor(durSec*sampleRate),out=new Float32Array(n);
+  var i,t;
+  if(kind==="arp"){
+    var scale=[60,62,64,67,69,72,74,76,79,81];
+    var step=0.32;
+    for(var s=0;s*step<durSec;s++){
+      var f=midiToFreq(scale[s%scale.length]);
+      var start=Math.floor(s*step*sampleRate);
+      for(i=0;i<sampleRate*0.9&&start+i<n;i++){
+        t=i/sampleRate;
+        var env=Math.exp(-t*4.5);
+        out[start+i]+=0.5*env*(Math.sin(2*Math.PI*f*t)+0.4*Math.sin(2*Math.PI*f*2*t)+0.15*Math.sin(2*Math.PI*f*3*t));
+      }
+    }
+  }else if(kind==="bell"){
+    var notes=[57,64,69,76];
+    notes.forEach(function(m,idx){
+      var f=midiToFreq(m),start=Math.floor(idx*1.4*sampleRate);
+      var partials=[[1,1],[2.76,0.55],[5.4,0.3],[8.93,0.16]];
+      for(i=0;i<sampleRate*2.6&&start+i<n;i++){
+        t=i/sampleRate;var v=0;
+        partials.forEach(function(p){v+=p[1]*Math.sin(2*Math.PI*f*p[0]*t)*Math.exp(-t*(1.2+p[0]*0.55));});
+        out[start+i]+=0.42*v;
+      }
+    });
+  }else if(kind==="noise"){
+    var rng=mulberry32(777),lp=0;
+    for(i=0;i<n;i++){
+      t=i/sampleRate;
+      var cutoff=300+2200*(0.5+0.5*Math.sin(2*Math.PI*t/durSec*2));
+      var alpha=1-Math.exp(-2*Math.PI*cutoff/sampleRate);
+      lp+=(rng()*2-1-lp)*alpha;
+      out[i]=lp*1.6*(0.75+0.25*Math.sin(2*Math.PI*t/durSec));
+    }
+  }else{ /* pad */
+    var chord=[48,55,60,64,67,71];
+    for(i=0;i<n;i++){
+      t=i/sampleRate;var v2=0;
+      chord.forEach(function(m,idx){
+        var f=midiToFreq(m);
+        var trem=0.7+0.3*Math.sin(2*Math.PI*(0.07+idx*0.031)*t+idx);
+        v2+=trem*(Math.sin(2*Math.PI*f*t)+0.35*Math.sin(2*Math.PI*f*2*t+0.4)+0.12*Math.sin(2*Math.PI*f*3*t));
+      });
+      var fade=Math.min(1,t/0.8,(durSec-t)/0.8);
+      out[i]=0.16*v2*Math.max(0,fade);
+    }
+  }
+  /* normalise peak to 0.85 */
+  var peak=0;for(i=0;i<n;i++)peak=Math.max(peak,Math.abs(out[i]));
+  if(peak>0){var g=0.85/peak;for(i=0;i<n;i++)out[i]*=g;}
+  return out;
+}
+function rms(samples){
+  if(!samples.length)return 0;
+  var s=0;for(var i=0;i<samples.length;i++)s+=samples[i]*samples[i];
+  return Math.sqrt(s/samples.length);
+}
+var PRESETS={
+  freeze:{position:30,spread:1,scan:0,size:220,density:55,pitch:0,pitchSpread:0.2,windowType:"hann"},
+  rain:{position:50,spread:45,scan:0,size:45,density:90,pitch:7,pitchSpread:5,windowType:"gaussian"},
+  swarm:{position:40,spread:6,scan:6,size:35,density:180,pitch:0,pitchSpread:3,windowType:"hann"},
+  shimmer:{position:35,spread:12,scan:1.5,size:320,density:28,pitch:12,pitchSpread:0.4,windowType:"tukey"}
+};
+
+/* ---------- UI / WebAudio ---------- */
+var $=function(id){return document.getElementById(id);};
+var state={ctx:null,playing:false,buffer:null,bufferData:null,bufferDur:6,
+  master:null,timer:0,nextGrainTime:0,scanPos:0.3,spawned:0,active:0,
+  grainsVis:[],raf:0,rng:mulberry32(20261214),customName:null};
+var MAX_ACTIVE=220;
+function params(){
+  return {position:parseFloat($("position").value)/100,
+    spread:parseFloat($("spread").value)/100,
+    scanPerSec:parseFloat($("scan").value)/100,
+    sizeMs:parseFloat($("size").value),
+    density:parseFloat($("density").value),
+    pitchSemi:parseFloat($("pitch").value),
+    pitchSpread:parseFloat($("pitchSpread").value),
+    bufferDur:state.bufferDur};
+}
+function syncLabels(){
+  $("positionVal").textContent="（"+$("position").value+"%）";
+  $("spreadVal").textContent="（±"+$("spread").value+"%）";
+  $("scanVal").textContent="（"+$("scan").value+" %/秒）";
+  $("sizeVal").textContent="（"+$("size").value+" ms）";
+  $("densityVal").textContent="（"+$("density").value+" 顆/秒）";
+  $("pitchVal").textContent="（"+($("pitch").value>0?"+":"")+$("pitch").value+" 半音）";
+  $("pitchSpreadVal").textContent="（±"+$("pitchSpread").value+" 半音）";
+  $("masterVal").textContent="（"+$("master").value+"%）";
+  var p=params();
+  $("statOverlap").textContent=overlapCount(p.density,p.sizeMs/1000).toFixed(1);
+  $("statBuffer").textContent=state.bufferDur.toFixed(1)+" 秒";
+  $("statRate").textContent=semitoneToRate(p.pitchSemi).toFixed(2)+"×";
+  $("statSpawned").textContent=state.spawned;
+}
+function ensureCtx(){
+  if(!state.ctx){
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC){$("status").textContent="此瀏覽器不支援 WebAudio。";return null;}
+    state.ctx=new AC();
+    state.master=state.ctx.createGain();
+    var comp=state.ctx.createDynamicsCompressor();
+    state.master.connect(comp);comp.connect(state.ctx.destination);
+  }
+  if(state.ctx.state==="suspended")state.ctx.resume();
+  state.master.gain.value=$("master").value/100*0.9;
+  return state.ctx;
+}
+function loadBuiltin(){
+  var kind=$("source").value;
+  var sr=state.ctx?state.ctx.sampleRate:44100;
+  state.bufferData=generateBufferData(kind,sr,6);
+  state.bufferDur=6;state.customName=null;
+  if(state.ctx){
+    state.buffer=state.ctx.createBuffer(1,state.bufferData.length,sr);
+    state.buffer.copyToChannel(state.bufferData,0);
+  }
+  $("fileStatus").textContent="目前使用內建合成緩衝（"+kind+"，6 秒）。";
+  syncLabels();drawCloud();
+}
+function spawnGrain(when,p){
+  var ctx=state.ctx;
+  if(state.active>=MAX_ACTIVE)return;
+  var grainDur=p.sizeMs/1000;
+  var semi=p.pitchSemi+(state.rng()*2-1)*p.pitchSpread;
+  var rate=semitoneToRate(semi);
+  var offset=clampGrainOffset(state.scanPos,p.spread,state.bufferDur,grainDur,state.rng());
+  var src=ctx.createBufferSource();src.buffer=state.buffer;src.playbackRate.value=rate;
+  var g=ctx.createGain();
+  var curve=windowCurve($("windowType").value,64);
+  var peak=gainCompensation(p.density,grainDur)*0.9;
+  for(var i=0;i<curve.length;i++)curve[i]*=peak;
+  var playDur=grainDur/rate;
+  g.gain.setValueCurveAtTime(curve,when,Math.max(0.01,playDur));
+  var out=g;
+  if(ctx.createStereoPanner){
+    var pan=ctx.createStereoPanner();pan.pan.value=state.rng()*2-1;
+    g.connect(pan);out=pan;
+  }
+  src.connect(g);out.connect(state.master);
+  state.active++;state.spawned++;
+  src.onended=function(){state.active--;try{src.disconnect();}catch(e){}};
+  src.start(when,offset,playDur+0.05);
+  state.grainsVis.push({x:(offset+grainDur/2)/state.bufferDur,semi:semi,size:p.sizeMs,born:performance.now()});
+  if(state.grainsVis.length>260)state.grainsVis.splice(0,state.grainsVis.length-260);
+}
+function scheduler(){
+  var ctx=state.ctx,p=params();
+  var ahead=0.12;
+  while(state.nextGrainTime<ctx.currentTime+ahead){
+    var when=Math.max(state.nextGrainTime,ctx.currentTime);
+    spawnGrain(when,p);
+    var interval=1/p.density;
+    state.nextGrainTime+=interval*(0.7+state.rng()*0.6); /* jittered density */
+    state.scanPos=((state.scanPos+p.scanPerSec*interval)%1+1)%1;
+  }
+  $("statSpawned").textContent=state.spawned;
+}
+function play(){
+  var ctx=ensureCtx();if(!ctx)return;
+  if(!state.buffer||state.customName===null&&!state.buffer)loadBuiltin();
+  if(!state.buffer)loadBuiltin();
+  state.scanPos=parseFloat($("position").value)/100;
+  state.nextGrainTime=ctx.currentTime+0.05;
+  state.playing=true;
+  $("playBtn").setAttribute("aria-pressed","true");
+  $("status").textContent="音粒雲噴灑中。拖動位置／密度／音高，聽雲的形狀改變。";
+  clearInterval(state.timer);state.timer=setInterval(scheduler,25);scheduler();
+  cancelAnimationFrame(state.raf);drawLoop();
+}
+function stop(){
+  state.playing=false;clearInterval(state.timer);cancelAnimationFrame(state.raf);
+  $("playBtn").setAttribute("aria-pressed","false");
+  $("status").textContent="已停止（已排程的音粒會自然播完，約 "+Math.round(parseFloat($("size").value))+" ms）。";
+  drawCloud();
+}
+function drawLoop(){if(!state.playing)return;drawCloud();state.raf=requestAnimationFrame(drawLoop);}
+function drawCloud(){
+  var cv=$("cloudCanvas");if(!cv)return;
+  var g=cv.getContext&&cv.getContext("2d");if(!g)return;
+  var W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+  var waveH=H*0.38;
+  /* waveform */
+  g.strokeStyle="#5eead4";g.lineWidth=2;g.beginPath();
+  var data=state.bufferData;
+  if(data){
+    var step=Math.max(1,Math.floor(data.length/W));
+    for(var x=0;x<W;x++){
+      var mn=1,mx=-1,base=x*step;
+      for(var j=0;j<step&&base+j<data.length;j++){var v=data[base+j];if(v<mn)mn=v;if(v>mx)mx=v;}
+      g.moveTo(x,waveH/2-mx*waveH/2);g.lineTo(x,waveH/2-mn*waveH/2);
+    }
+  }
+  g.stroke();
+  /* position + spread */
+  var p=params();
+  var posX=(state.playing?state.scanPos:p.position)*W;
+  g.fillStyle="rgba(255,209,102,0.18)";
+  g.fillRect(posX-p.spread*W,0,p.spread*2*W,waveH);
+  g.strokeStyle="#ffd166";g.lineWidth=3;
+  g.beginPath();g.moveTo(posX,0);g.lineTo(posX,waveH);g.stroke();
+  g.strokeStyle="#2c4a3a";g.lineWidth=1;
+  g.beginPath();g.moveTo(0,waveH+8);g.lineTo(W,waveH+8);g.stroke();
+  /* grain cloud */
+  var now=performance.now();
+  state.grainsVis=state.grainsVis.filter(function(gr){return now-gr.born<1600;});
+  state.grainsVis.forEach(function(gr){
+    var age=(now-gr.born)/1600;
+    var gx=gr.x*W;
+    var gy=waveH+30+(1-(clamp(gr.semi,-24,24)+24)/48)*(H-waveH-60);
+    var r=3+gr.size/500*16;
+    g.fillStyle="rgba(94,234,212,"+(0.85*(1-age)).toFixed(3)+")";
+    g.beginPath();g.arc(gx,gy,r,0,2*Math.PI);g.fill();
+  });
+  g.fillStyle="#a9cbb8";g.font="20px system-ui";g.textAlign="left";
+  g.fillText("波形 / 位置",10,24);
+  g.fillText("音粒雲（縱軸＝音高偏移）",10,waveH+34);
+}
+function applyPreset(name){
+  var pr=PRESETS[name];if(!pr)return;
+  $("position").value=pr.position;$("spread").value=pr.spread;$("scan").value=pr.scan;
+  $("size").value=pr.size;$("density").value=pr.density;$("pitch").value=pr.pitch;
+  $("pitchSpread").value=pr.pitchSpread;$("windowType").value=pr.windowType;
+  state.scanPos=pr.position/100;syncLabels();drawCloud();
+}
+function init(){
+  loadBuiltin();syncLabels();
+  $("playBtn").addEventListener("click",play);
+  $("stopBtn").addEventListener("click",stop);
+  ["position","spread","scan","size","density","pitch","pitchSpread"].forEach(function(id){
+    $(id).addEventListener("input",function(){
+      if(id==="position")state.scanPos=parseFloat($("position").value)/100;
+      syncLabels();if(!state.playing)drawCloud();
+    });
+  });
+  $("master").addEventListener("input",function(){syncLabels();
+    if(state.master)state.master.gain.setTargetAtTime($("master").value/100*0.9,state.ctx.currentTime,0.02);});
+  $("source").addEventListener("change",loadBuiltin);
+  $("windowType").addEventListener("change",syncLabels);
+  Array.prototype.forEach.call($("presets").children,function(b){
+    b.addEventListener("click",function(){applyPreset(b.getAttribute("data-preset"));});
+  });
+  $("fileInput").addEventListener("change",function(){
+    var file=$("fileInput").files&&$("fileInput").files[0];
+    if(!file)return;
+    var ctx=ensureCtx();if(!ctx)return;
+    $("fileStatus").textContent="本機解碼中…（不上傳）";
+    file.arrayBuffer().then(function(ab){return ctx.decodeAudioData(ab);}).then(function(buf){
+      state.buffer=buf;state.bufferDur=buf.duration;state.customName=file.name;
+      state.bufferData=buf.getChannelData(0);
+      $("fileStatus").textContent="已載入「"+file.name+"」（"+buf.duration.toFixed(1)+" 秒，本機處理，未上傳）。";
+      syncLabels();drawCloud();
+    }).catch(function(){
+      $("fileStatus").textContent="無法解碼此檔案，請換一個瀏覽器支援的音檔格式。內建緩衝仍可使用。";
+    });
+  });
+  window.addEventListener("resize",drawCloud);
+}
+init(); /* script is at end of body: DOM above is parsed */
+
+window.__app={clamp:clamp,semitoneToRate:semitoneToRate,rateToSemitone:rateToSemitone,
+  mulberry32:mulberry32,grainWindow:grainWindow,windowCurve:windowCurve,
+  overlapCount:overlapCount,gainCompensation:gainCompensation,panLaw:panLaw,
+  clampGrainOffset:clampGrainOffset,scheduleGrains:scheduleGrains,midiToFreq:midiToFreq,
+  generateBufferData:generateBufferData,rms:rms,PRESETS:PRESETS,params:params,state:state};
+</script>
+</body>
+</html>
